@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0b0b0f">
+<meta name="description" content="何必看清像素镜：用手机摄像头实时模拟「两层一凹」亚克力像素透镜，拍出马赛克像素照片并保存到相册。">
+<title>何必看清 · 像素镜相机</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="app">
+  <canvas id="view" aria-label="像素镜取景画面"></canvas>
+
+  <div id="start" class="sheet">
+    <h1>何必看清<span>像素镜相机</span></h1>
+    <p>一块不用电的亚克力透镜：前层竖条纹把景物纵向拉成一条条直线，后层横条纹再横向切分，两层交叠成一个个小方格像素；中间的凹透镜把画面缩小，并保持正像。</p>
+    <p class="small">这个网页在手机上实时模拟它。照片只在你的手机里处理，不会上传到任何地方。</p>
+    <button id="startBtn" class="primary">打开相机</button>
+    <p id="startError" class="error" hidden></p>
+  </div>
+
+  <header id="top" hidden>
+    <button id="lensBtn" class="chip" aria-pressed="true" title="显示 / 隐藏镜片外框">镜片</button>
+    <span class="title">何必看清</span>
+    <button id="flipBtn" class="chip" title="切换前后摄像头">⟲ 前后</button>
+  </header>
+
+  <section id="controls" hidden>
+    <label>像素格 <input id="cell" type="range" min="6" max="48" step="1" value="18"><output id="cellOut">18</output></label>
+    <label>凹透镜 <input id="minify" type="range" min="0" max="100" step="1" value="45"><output id="minifyOut">45</output></label>
+    <label>条纹 <input id="ridge" type="range" min="0" max="100" step="1" value="55"><output id="ridgeOut">55</output></label>
+  </section>
+
+  <footer id="bottom" hidden>
+    <button id="thumb" class="thumb" aria-label="查看上一张照片" disabled></button>
+    <button id="shutter" class="shutter" aria-label="拍照"><span></span></button>
+    <button id="compareBtn" class="chip round" aria-label="按住看原始画面" title="按住看原始画面">原</button>
+  </footer>
+
+  <div id="flash"></div>
+
+  <div id="result" class="sheet result" hidden>
+    <img id="photo" alt="拍好的像素照片">
+    <div class="row">
+      <button id="saveBtn" class="primary">保存到相册</button>
+      <button id="againBtn">继续拍</button>
+    </div>
+    <p id="saveHint" class="small"></p>
+  </div>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
