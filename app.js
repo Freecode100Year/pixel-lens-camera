@@ -26,8 +26,8 @@
     stream: null,
     lens: true,
     raw: false,
-    cell: 18,
-    minify: 45,
+    cell: 10,
+    minify: 30,
     ridge: 55,
     lastFile: null,
     lastUrl: null,
@@ -35,12 +35,12 @@
 
   // ---------------------------------------------------------------- settings
   try {
-    var saved = JSON.parse(localStorage.getItem("pixel-lens") || "{}");
+    var saved = JSON.parse(localStorage.getItem("pixel-lens-v2") || "{}");
     ["cell", "minify", "ridge"].forEach(function (k) { if (typeof saved[k] === "number") state[k] = saved[k]; });
     if (typeof saved.lens === "boolean") state.lens = saved.lens;
   } catch (e) { /* private mode */ }
   function persist() {
-    try { localStorage.setItem("pixel-lens", JSON.stringify({ cell: state.cell, minify: state.minify, ridge: state.ridge, lens: state.lens })); } catch (e) { /* ignore */ }
+    try { localStorage.setItem("pixel-lens-v2", JSON.stringify({ cell: state.cell, minify: state.minify, ridge: state.ridge, lens: state.lens })); } catch (e) { /* ignore */ }
   }
 
   // ---------------------------------------------------------------- WebGL
@@ -53,7 +53,10 @@
     "#endif",
     "varying vec2 v;",
     "uniform sampler2D uTex;",
-    "uniform vec2 uRes;      // output size in pixels",
+    "uniform vec2 uRes;      // full frame size in pixels",
+    "uniform vec2 uView;     // size of the part being drawn (a photo can be a square crop)",
+    "uniform vec2 uOrigin;   // where that part starts in the full frame",
+    "uniform float uPx;      // device pixels per CSS pixel (keeps rims and seams crisp at any size)",
     "uniform vec2 uVid;      // video size in pixels",
     "uniform float uCell;    // cell size in output pixels",
     "uniform float uMinify;  // 0..1",
@@ -87,7 +90,7 @@
     "  return col*exp(-out_*18.0)+vec3(0.05,0.055,0.07)*(1.0-exp(-out_*18.0));",
     "}",
     "void main(){",
-    "  vec2 p=vec2(v.x,1.0-v.y)*uRes;",
+    "  vec2 p=uOrigin+vec2(v.x,1.0-v.y)*uView;",
     "  if(uRaw>0.5){",
     "    vec2 uv=coverUV(p);",
     "    gl_FragColor=vec4(texture2D(uTex,clamp(uv,0.0,1.0)).rgb,1.0); return;",
@@ -96,39 +99,43 @@
     "  vec2 id=floor(p/cell);",
     "  vec2 f=fract(p/cell);",
     "  vec2 o=id*cell;",
-    "  // Back layer: the whole cell averaged (3x3 taps).",
+    "  // Back layer: the whole cell averaged (4x4 taps, in linear light so colours stay true).",
     "  vec3 cellCol=vec3(0.0);",
-    "  for(int i=0;i<3;i++){for(int j=0;j<3;j++){",
-    "    cellCol+=tap(o+(vec2(float(i),float(j))+0.5)/3.0*cell);",
+    "  for(int i=0;i<4;i++){for(int j=0;j<4;j++){",
+    "    vec3 t=tap(o+(vec2(float(i),float(j))+0.5)/4.0*cell); cellCol+=t*t;",
     "  }}",
-    "  cellCol/=9.0;",
+    "  cellCol=sqrt(cellCol/16.0);",
     "  // Front layer: a vertical streak through this sub-column (4 taps down the cell).",
     "  float sub=(floor(f.x*3.0)+0.5)/3.0*cell;",
     "  vec3 colStreak=vec3(0.0);",
     "  for(int j=0;j<4;j++){ colStreak+=tap(vec2(o.x+sub,o.y+(float(j)+0.5)/4.0*cell)); }",
     "  colStreak/=4.0;",
-    "  vec3 col=mix(cellCol,colStreak,0.32*uRidge);",
+    "  vec3 col=mix(cellCol,colStreak,0.14*uRidge);",
     "  // Crossed cylindrical ridges: each cell is a small pillow-shaped lenslet.",
-    "  float sx=1.0-0.42*uRidge*pow(abs(f.x-0.5)*2.0,2.2);",
-    "  float sy=1.0-0.42*uRidge*pow(abs(f.y-0.5)*2.0,2.2);",
+    "  float sx=1.0-0.16*uRidge*pow(abs(f.x-0.5)*2.0,3.0);",
+    "  float sy=1.0-0.16*uRidge*pow(abs(f.y-0.5)*2.0,3.0);",
     "  col*=sx*sy;",
     "  float spec=exp(-pow((f.x-0.30)/0.09,2.0))*0.6+exp(-pow((f.y-0.28)/0.09,2.0))*0.4;",
-    "  col+=spec*0.14*uRidge*(0.35+0.65*dot(col,vec3(0.3,0.5,0.2)));",
+    "  col+=spec*0.07*uRidge*(0.35+0.65*dot(col,vec3(0.3,0.5,0.2)));",
+    "  // Seams between the crossed ridges: a thin, crisp line (about one screen pixel).",
     "  float edge=min(min(f.x,1.0-f.x),min(f.y,1.0-f.y))*cell;",
-    "  col*=mix(1.0-0.45*uRidge,1.0,smoothstep(0.0,1.6,edge));",
-    "  // Clear acrylic: blacks lift a little, a faint cool cast.",
-    "  col=col*0.93+vec3(0.025,0.03,0.04);",
+    "  col*=mix(1.0-0.5*uRidge,1.0,smoothstep(0.35*uPx,1.0*uPx,edge));",
+    "  // Clear, crisp acrylic: a touch more contrast and colour, a very faint cool cast.",
+    "  float g=dot(col,vec3(0.299,0.587,0.114));",
+    "  col=mix(vec3(g),col,1.18);",
+    "  col=(col-0.5)*1.08+0.5;",
+    "  col=col*0.985+vec3(0.004,0.007,0.012);",
     "  if(uLens>0.5){",
-    "    vec2 c=uRes*0.5; float R=0.47*min(uRes.x,uRes.y)*1.04;",
+    "    vec2 c=uRes*0.5; float R=0.4888*min(uRes.x,uRes.y);",
     "    float r=length(p-c);",
     "    // Outside the lens: the plain world, dimmed and softened.",
-    "    vec2 uv=clamp(coverUV(p),0.0,1.0); vec2 px=1.0/uVid*6.0;",
+    "    vec2 uv=clamp(coverUV(p),0.0,1.0); vec2 px=1.0/uVid*6.0*uPx;",
     "    vec3 w=(texture2D(uTex,uv).rgb*2.0+texture2D(uTex,uv+vec2(px.x,0.)).rgb+texture2D(uTex,uv-vec2(px.x,0.)).rgb",
     "           +texture2D(uTex,uv+vec2(0.,px.y)).rgb+texture2D(uTex,uv-vec2(0.,px.y)).rgb)/6.0;",
     "    w=w*0.26;",
-    "    float inside=1.0-smoothstep(R-1.5,R+1.5,r);",
+    "    float inside=1.0-smoothstep(R-0.75*uPx,R+0.75*uPx,r);",
     "    // Polished acrylic rim: a bright edge with a soft inner shadow.",
-    "    float rim=exp(-pow((r-R)/3.0,2.0));",
+    "    float rim=exp(-pow((r-R)/(1.5*uPx),2.0));",
     "    float inner=smoothstep(R-R*0.12,R,r)*inside;",
     "    col*=1.0-0.35*inner;",
     "    col=mix(w,col,inside)+vec3(0.85,0.9,1.0)*rim*0.55;",
@@ -161,7 +168,7 @@
     var a = gl.getAttribLocation(prog, "a");
     gl.enableVertexAttribArray(a);
     gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
-    ["uTex", "uRes", "uVid", "uCell", "uMinify", "uRidge", "uLens", "uMirror", "uRaw"].forEach(function (n) { loc[n] = gl.getUniformLocation(prog, n); });
+    ["uTex", "uRes", "uView", "uOrigin", "uPx", "uVid", "uCell", "uMinify", "uRidge", "uLens", "uMirror", "uRaw"].forEach(function (n) { loc[n] = gl.getUniformLocation(prog, n); });
     tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -174,12 +181,17 @@
 
   function cssSize() { return { w: canvas.clientWidth || window.innerWidth, h: canvas.clientHeight || window.innerHeight }; }
 
-  // Draws one frame at w x h device pixels; cellScale converts the CSS cell size.
-  function draw(w, h, cellScale) {
-    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    gl.viewport(0, 0, w, h);
+  // Draws the frame (full size w x h device pixels, cellScale device px per CSS px).
+  // crop = {x, y, w, h} draws only that part of the frame into the canvas (photos).
+  function draw(w, h, cellScale, crop) {
+    var c = crop || { x: 0, y: 0, w: w, h: h };
+    if (canvas.width !== c.w || canvas.height !== c.h) { canvas.width = c.w; canvas.height = c.h; }
+    gl.viewport(0, 0, c.w, c.h);
     if (video.readyState >= 2) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, video);
     gl.uniform2f(loc.uRes, w, h);
+    gl.uniform2f(loc.uView, c.w, c.h);
+    gl.uniform2f(loc.uOrigin, c.x, c.y);
+    gl.uniform1f(loc.uPx, cellScale);
     gl.uniform2f(loc.uVid, video.videoWidth || w, video.videoHeight || h);
     gl.uniform1f(loc.uCell, state.cell * cellScale);
     gl.uniform1f(loc.uMinify, state.minify / 100);
@@ -210,7 +222,7 @@
     stopStream();
     return navigator.mediaDevices.getUserMedia({
       audio: false,
-      video: { facingMode: { ideal: state.facing }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      video: { facingMode: { ideal: state.facing }, width: { ideal: 2560 }, height: { ideal: 1440 } },
     }).then(function (stream) {
       state.stream = stream;
       video.srcObject = stream;
@@ -230,20 +242,23 @@
     $("flash").classList.add("on");
     setTimeout(function () { $("flash").classList.remove("on"); }, 60);
     var s = cssSize();
-    // Photo size: the screen's shape, long side up to 2400 px (never above the camera's detail ×1.5).
-    var longCss = Math.max(s.w, s.h);
-    var longVid = Math.max(video.videoWidth, video.videoHeight) || 1920;
-    var scale = Math.min(2400, longVid * 1.5) / longCss;
-    var w = Math.round(s.w * scale), h = Math.round(s.h * scale);
-    draw(w, h, scale);
-    var out = canvas;
+    var maxDim = Math.min(gl.getParameter(gl.MAX_VIEWPORT_DIMS)[0], gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), 4096);
+    var scale, crop = null, w, h;
     if (state.lens) {
-      // With the lens drawn, keep a square around it: the photo is the view through the lens.
-      var side = Math.min(Math.round(Math.min(w, h) * 0.47 * 1.04 * 2 * 1.08), Math.min(w, h));
-      out = document.createElement("canvas");
-      out.width = out.height = side;
-      out.getContext("2d").drawImage(canvas, Math.round((w - side) / 2), Math.round((h - side) / 2), side, side, 0, 0, side, side);
+      // The photo is the square around the lens, 2048 px (less only if the GPU cannot).
+      var sideCss = Math.min(s.w, s.h) * 0.4888 * 2 * 1.08;
+      sideCss = Math.min(sideCss, Math.min(s.w, s.h));
+      var side = Math.min(2048, maxDim);
+      scale = side / sideCss;
+      w = Math.round(s.w * scale); h = Math.round(s.h * scale);
+      crop = { x: Math.round((w - side) / 2), y: Math.round((h - side) / 2), w: side, h: side };
+    } else {
+      // Full frame in the screen's shape, long side 3000 px (or what the GPU allows).
+      scale = Math.min(3000, maxDim) / Math.max(s.w, s.h);
+      w = Math.round(s.w * scale); h = Math.round(s.h * scale);
     }
+    draw(w, h, scale, crop);
+    var out = canvas;
     out.toBlob(function (blob) {
       capturing = false;
       if (!blob) { alert("拍照失败，请再试一次"); return; }
